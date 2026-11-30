@@ -1,0 +1,45 @@
+name: ask-question
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: 質問のタイトル
+        required: true
+        type: string
+      body:
+        description: 質問の本文
+        required: true
+        type: string
+
+permissions:
+  discussions: write
+
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Q&A カテゴリに質問を立てる
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          NAME: ${{ github.event.repository.name }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+        run: |
+          ids=$(gh api graphql -f owner="$OWNER" -f name="$NAME" -f query='
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) {
+                id
+                discussionCategories(first: 20) { nodes { id isAnswerable } }
+              }
+            }' --jq '.data.repository | [.id, (.discussionCategories.nodes[] | select(.isAnswerable) | .id)] | @tsv' | head -1)
+          repo_id=$(printf '%s' "$ids" | cut -f1)
+          cat_id=$(printf '%s' "$ids" | cut -f2)
+          gh api graphql -f repo="$repo_id" -f cat="$cat_id" -f title="$TITLE" -f body="$BODY" -f query='
+            mutation($repo: ID!, $cat: ID!, $title: String!, $body: String!) {
+              createDiscussion(input: {repositoryId: $repo, categoryId: $cat, title: $title, body: $body}) {
+                discussion { url }
+              }
+            }' --jq '.data.createDiscussion.discussion.url'
